@@ -1,0 +1,1171 @@
+<!DOCTYPE html>
+<html lang="he" dir="ltr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#5f97d6">
+<title>כדור בעמק הדשא</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box;
+      -webkit-user-select:none; user-select:none;
+      -webkit-touch-callout:none; -webkit-tap-highlight-color:transparent;
+      touch-action:none; }
+  html, body { width:100%; height:100%; overflow:hidden; overscroll-behavior:none;
+      direction:ltr; background:#a9c8e4; font-family:system-ui, -apple-system, sans-serif; }
+  body { position:fixed; inset:0; }
+  canvas#game { position:fixed; inset:0; width:100%; height:100%; display:block; }
+
+  /* ===== קפיצה: שמאל למטה ===== */
+  #jumpZone { position:fixed; left:0; bottom:0;
+      width:calc(150px + env(safe-area-inset-left));
+      height:calc(176px + env(safe-area-inset-bottom)); }
+  #jump { position:absolute;
+      left:calc(18px + env(safe-area-inset-left));
+      bottom:calc(40px + env(safe-area-inset-bottom));
+      width:106px; height:106px; border-radius:50%;
+      border:3px solid rgba(255,255,255,.8);
+      background:radial-gradient(circle at 35% 30%, rgba(255,190,90,.92), rgba(225,95,15,.85));
+      color:#fff; font:800 20px system-ui, sans-serif; text-shadow:0 1px 3px rgba(0,0,0,.4);
+      display:grid; place-items:center; pointer-events:none; }
+  #jump.pressed { transform:scale(.9); opacity:.8; }
+
+  /* ===== תנועה: ימין למטה ===== */
+  #joyZone { position:fixed; right:0; bottom:0;
+      width:calc(184px + env(safe-area-inset-right));
+      height:calc(200px + env(safe-area-inset-bottom)); }
+  #joyBase { position:absolute;
+      right:calc(18px + env(safe-area-inset-right));
+      bottom:calc(24px + env(safe-area-inset-bottom));
+      width:140px; height:140px; border-radius:50%;
+      background:rgba(10,25,15,.3); border:2px solid rgba(255,255,255,.65); }
+  #joyKnob { position:absolute; left:50%; top:50%; width:62px; height:62px;
+      margin:-31px 0 0 -31px; border-radius:50%; will-change:transform;
+      background:radial-gradient(circle at 35% 30%, #fff, #cfd8d2); }
+  .arrow { position:absolute; color:#fff; font-size:14px; opacity:.85; }
+  .au { left:50%; top:6px; transform:translateX(-50%); }
+  .ad { left:50%; bottom:6px; transform:translateX(-50%); }
+  .al { left:9px; top:50%; transform:translateY(-50%); }
+  .ar { right:9px; top:50%; transform:translateY(-50%); }
+
+  /* החלפת צדדים (למקרה של תצוגה הפוכה) */
+  body.swapped #jumpZone { left:auto; right:0; }
+  body.swapped #jump { left:auto; right:calc(18px + env(safe-area-inset-right)); }
+  body.swapped #joyZone { right:auto; left:0; }
+  body.swapped #joyBase { right:auto; left:calc(18px + env(safe-area-inset-left)); }
+  #swap { position:fixed; top:calc(10px + env(safe-area-inset-top));
+      right:calc(10px + env(safe-area-inset-right));
+      width:40px; height:40px; border-radius:50%; border:0;
+      background:rgba(0,0,0,.35); color:#fff; font-size:19px; }
+  #fps { position:fixed; top:calc(14px + env(safe-area-inset-top));
+      left:calc(12px + env(safe-area-inset-left)); width:74px; height:22px; contain:strict;
+      border-radius:11px; background:rgba(0,0,0,.35); color:#fff;
+      font:12px/22px system-ui, sans-serif; text-align:center; pointer-events:none; }
+  #hint { position:fixed; left:50%; top:calc(58px + env(safe-area-inset-top));
+      transform:translateX(-50%); width:max-content; max-width:92%;
+      padding:8px 15px; border-radius:18px; background:rgba(0,0,0,.42);
+      color:#fff; font-size:13px; text-align:center; pointer-events:none; transition:opacity .6s; }
+  .overlay { position:fixed; inset:0; display:grid; place-items:center; padding:30px;
+      color:#fff; text-align:center; font-size:18px; }
+  #loading { background:linear-gradient(#5f97d6, #a9c8e4 60%, #4d7a2c); pointer-events:none; }
+  #error { background:#123; display:none; z-index:5; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="jumpZone"><div id="jump" dir="rtl">קפיצה</div></div>
+<div id="joyZone">
+  <div id="joyBase">
+    <span class="arrow au">▲</span><span class="arrow ad">▼</span>
+    <span class="arrow al">◀</span><span class="arrow ar">▶</span>
+    <div id="joyKnob"></div>
+  </div>
+</div>
+<button id="swap" aria-label="החלפת צדדים">⇄</button>
+<div id="fps">– FPS</div>
+<div id="hint" dir="rtl">גרסה 3 · שמאל: קפיצה · ימין: תנועה · גרירה: סיבוב המבט</div>
+<div id="loading" class="overlay" dir="rtl">בונה את העולם…</div>
+<div id="error" class="overlay" dir="rtl">לא ניתן לטעון את המשחק.<br>בדוק חיבור לאינטרנט ופתח את הקובץ בדפדפן Chrome או Safari.</div>
+
+<script>
+  window.gameStarted = false;
+  setTimeout(() => { if (!window.gameStarted) document.getElementById('error').style.display = 'grid'; }, 15000);
+</script>
+
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+/* ================= הגדרות ================= */
+const CFG = {
+  radius: 1.0,
+  speed: 13.5,
+  gravity: 30,
+  jump: 13,
+  bounce: 0.38,
+  worldLimit: 230,
+  maxPixelRatio: 1.5
+};
+const R = CFG.radius;
+const WORLD = 520;
+
+/* ================= פני השטח ================= */
+function heightAt(x, z) {
+  return 2.4 * Math.sin(x * 0.045) * Math.cos(z * 0.038)
+       + 1.6 * Math.sin(x * 0.021 + z * 0.029 + 1.7)
+       + 0.5 * Math.sin(x * 0.09 - z * 0.07 + 0.6);
+}
+const HEIGHT_GLSL = `
+float heightAt(vec2 p){
+  return 2.4*sin(p.x*0.045)*cos(p.y*0.038)
+       + 1.6*sin(p.x*0.021 + p.y*0.029 + 1.7)
+       + 0.5*sin(p.x*0.09 - p.y*0.07 + 0.6);
+}`;
+// צבע כתמים, צל אפוי של העצים וצל אנליטי של הכדור (בלי shadow map)
+const SHADE_GLSL = `
+uniform vec3 uBall;
+uniform vec3 uSunDir;
+uniform sampler2D uShade;
+float patchMix(vec2 p){
+  float a = sin(p.x*0.11 + sin(p.y*0.07)*2.0) * sin(p.y*0.13 + sin(p.x*0.05)*2.0);
+  float b = sin(p.x*0.31 - p.y*0.23);
+  return clamp(0.5 + a*0.42 + b*0.14, 0.0, 1.0);
+}
+float ballShade(vec3 q){
+  vec3 b = uBall - q;
+  float t = dot(b, uSunDir);
+  float d = length(b - uSunDir*t);
+  float cast_ = (1.0 - smoothstep(0.65, 1.3, d)) * step(0.0, t) / (1.0 + max(t - 1.5, 0.0)*0.12);
+  float contact = 1.0 - smoothstep(0.15, 1.25, distance(q, uBall - vec3(0.0, ${R.toFixed(1)}, 0.0)));
+  return 1.0 - max(cast_*0.55, contact*0.45);
+}`;
+
+let seed = 12345;
+const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+
+/* ================= מנוע רינדור ================= */
+const canvas = document.getElementById('game');
+const renderer = new THREE.WebGLRenderer({
+  canvas, antialias: true, stencil: false, powerPreference: 'high-performance'
+});
+let pixelRatio = Math.min(window.devicePixelRatio || 1, CFG.maxPixelRatio);
+renderer.setPixelRatio(pixelRatio);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+
+const scene = new THREE.Scene();
+const HORIZON = '#b7cfe2';
+scene.fog = new THREE.FogExp2(HORIZON, 0.0064);
+const camera = new THREE.PerspectiveCamera(60, 1, 0.3, 700);
+
+const SUN_DIR = new THREE.Vector3(0.55, 0.6, 0.48).normalize();
+scene.add(new THREE.HemisphereLight(0xbfd9ff, 0x566a30, 1.05));
+const sun = new THREE.DirectionalLight(0xffe6bd, 3.0);
+sun.position.copy(SUN_DIR);
+scene.add(sun);
+
+/* ================= טקסטורות עזר ================= */
+const maxAniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+function newCanvas(w, h) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  return [c, c.getContext('2d', { willReadFrequently: true })];
+}
+function texture(c, isColor, repeat) {
+  const t = new THREE.CanvasTexture(c);
+  if (isColor) t.colorSpace = THREE.SRGBColorSpace;
+  if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = maxAniso;
+  return t;
+}
+// רעש עננים נאפה פעם אחת במקום לחשב אותו בכל פיקסל בכל פריים
+function makeNoise() {
+  const S = 256, [c, g] = newCanvas(S, S), img = g.createImageData(S, S);
+  const sum = new Float32Array(S * S);
+  let amp = 0.5;
+  for (let cells = 6; cells <= 96; cells *= 2) {
+    const lattice = Float32Array.from({ length: cells * cells }, rand);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const fx = x / S * cells, fy = y / S * cells;
+      const ix = Math.floor(fx), iy = Math.floor(fy);
+      let u = fx - ix, v = fy - iy;
+      u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v);
+      const x1 = (ix + 1) % cells, y1 = (iy + 1) % cells;
+      const a = lattice[iy * cells + ix], b = lattice[iy * cells + x1];
+      const d = lattice[y1 * cells + ix], e = lattice[y1 * cells + x1];
+      sum[y * S + x] += amp * ((a + (b - a) * u) * (1 - v) + (d + (e - d) * u) * v);
+    }
+    amp *= 0.5;
+  }
+  for (let i = 0; i < sum.length; i++) {
+    img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = sum[i] * 255;
+    img.data[i * 4 + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  return texture(c, false, true);
+}
+
+/* ---------- פיזור העולם (לפני אפיית הצללים) ---------- */
+function scatter(count, minDist) {
+  const list = [];
+  while (list.length < count) {
+    const x = (rand() - 0.5) * WORLD, z = (rand() - 0.5) * WORLD;
+    if (Math.hypot(x, z) > minDist) list.push({ x, z, s: 0.75 + rand() * 0.75 });
+  }
+  return list;
+}
+const trees = scatter(130, 17);
+const rocks = scatter(75, 11);
+const flowers = scatter(1400, 3);
+
+// מפת צל אפויה 1024: צללים רכים בלי אף מעבר צללים בזמן ריצה
+function bakeShade() {
+  const S = 1024, k = S / WORLD, [c, g] = newCanvas(S, S);
+  g.fillStyle = '#fff'; g.fillRect(0, 0, S, S);
+  const ox = -SUN_DIR.x / SUN_DIR.y, oz = -SUN_DIR.z / SUN_DIR.y;
+  const blob = (x, z, r, alpha) => {
+    const px = (x + WORLD / 2) * k, pz = (z + WORLD / 2) * k, pr = r * k;
+    const grad = g.createRadialGradient(px, pz, pr * 0.3, px, pz, pr);
+    grad.addColorStop(0, `rgba(0,0,0,${alpha})`); grad.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = grad;
+    g.fillRect(px - pr, pz - pr, pr * 2, pr * 2);
+  };
+  for (const t of trees) {
+    const h = 5.2 * t.s, cx = t.x + ox * h, cz = t.z + oz * h;
+    g.strokeStyle = 'rgba(0,0,0,.45)'; g.lineWidth = 0.7 * t.s * k;
+    g.beginPath(); g.moveTo((t.x + WORLD / 2) * k, (t.z + WORLD / 2) * k);
+    g.lineTo((cx + WORLD / 2) * k, (cz + WORLD / 2) * k); g.stroke();
+    blob(cx, cz, 3.2 * t.s, 0.45);
+    for (let i = 0; i < 14; i++) blob(cx + (rand() - 0.5) * 5 * t.s, cz + (rand() - 0.5) * 5 * t.s, (0.7 + rand()) * t.s, 0.35);
+    blob(t.x, t.z, 1.4 * t.s, 0.4);
+  }
+  for (const r of rocks) blob(r.x + ox * 0.6 * r.s, r.z + oz * 0.6 * r.s, 1.7 * r.s, 0.65);
+  const t = texture(c, false);
+  t.flipY = false;
+  return t;
+}
+
+const uniforms = {
+  uTime: { value: 0 },
+  uBall: { value: new THREE.Vector3() },
+  uCenter: { value: new THREE.Vector2() },
+  uSunDir: { value: SUN_DIR },
+  uShade: { value: bakeShade() },
+  uTrail: { value: Array.from({ length: 6 }, () => new THREE.Vector3(9999, 9999, 0)) }
+};
+
+/* ================= שמיים ================= */
+const skyMat = new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false, fog: false,
+  uniforms: {
+    uTime: uniforms.uTime, uSunDir: uniforms.uSunDir,
+    uNoise: { value: makeNoise() },
+    uHorizon: { value: new THREE.Vector3(0xb7 / 255, 0xcf / 255, 0xe2 / 255) }
+  },
+  vertexShader: `
+    varying vec3 vDir;
+    void main(){
+      vDir = position;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0);
+    }`,
+  fragmentShader: `
+    uniform float uTime;
+    uniform vec3 uSunDir;
+    uniform vec3 uHorizon;
+    uniform sampler2D uNoise;
+    varying vec3 vDir;
+    void main(){
+      vec3 d = normalize(vDir);
+      float h = max(d.y, 0.0);
+      float s = max(dot(d, uSunDir), 0.0);
+      float s2 = s*s, s4 = s2*s2;
+      vec3 col = mix(vec3(0.50,0.66,0.84), vec3(0.075,0.22,0.56), sqrt(h));
+      col += vec3(0.55,0.34,0.14) * s4 * s * (1.0 - h*0.7);
+      vec2 uv = d.xz / (d.y + 0.16) * 0.2 + vec2(uTime*0.0009, 0.0);
+      float n = texture2D(uNoise, uv).r;
+      float cover = smoothstep(0.48, 0.74, n) * smoothstep(0.02, 0.2, d.y);
+      float lit = clamp((n - texture2D(uNoise, uv + uSunDir.xz*0.03).r)*2.8 + 0.55, 0.0, 1.0);
+      vec3 cloud = mix(vec3(0.46,0.54,0.68), vec3(1.18,1.1,1.0), lit) + vec3(0.7,0.45,0.2)*s4*s4;
+      col = mix(col, cloud, cover*0.93);
+      col += vec3(9.0,7.0,4.4) * smoothstep(0.99955, 0.99985, s) * (1.0 - cover);
+      col += vec3(1.0,0.75,0.42) * pow(s, 250.0) * 0.8;
+      gl_FragColor = vec4(col, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+      gl_FragColor.rgb = mix(uHorizon, gl_FragColor.rgb, smoothstep(0.0, 0.11, d.y));
+    }`
+});
+const sky = new THREE.Mesh(new THREE.SphereGeometry(500, 24, 14), skyMat);
+sky.renderOrder = 10;          // אחרון: צובעים רק פיקסלים של שמיים שבאמת נראים
+sky.frustumCulled = false;
+scene.add(sky);
+
+{ // מפת סביבה להחזרות על הכדור – נבנית פעם אחת
+  const envScene = new THREE.Scene();
+  envScene.add(new THREE.Mesh(new THREE.SphereGeometry(100, 24, 14), skyMat));
+  const floorGeo = new THREE.CircleGeometry(99, 16);
+  floorGeo.rotateX(-Math.PI / 2);
+  const floor = new THREE.Mesh(floorGeo, new THREE.MeshBasicMaterial({ color: 0x2f4a17 }));
+  floor.position.y = -3;
+  envScene.add(floor);
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(envScene, 0.02, 0.1, 500).texture;
+  pmrem.dispose();
+}
+
+/* ---------- רכסי הרים באופק ---------- */
+function ridge(radius, base, amp, color, phase) {
+  const N = 120, pos = [], idx = [];
+  for (let i = 0; i <= N; i++) {
+    const a = i / N * Math.PI * 2;
+    const h = base + amp * (Math.abs(Math.sin(a * 3 + phase)) * 0.55 + Math.abs(Math.sin(a * 7 + phase * 2)) * 0.3
+                          + Math.abs(Math.sin(a * 17 + phase)) * 0.12);
+    pos.push(Math.cos(a) * radius, -30, Math.sin(a) * radius, Math.cos(a) * radius, h, Math.sin(a) * radius);
+    if (i < N) { const k = i * 2; idx.push(k, k + 2, k + 1, k + 1, k + 2, k + 3); }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, fog: false, toneMapped: false }));
+  m.frustumCulled = false;
+  scene.add(m);
+  return m;
+}
+const ridgeFar = ridge(440, 14, 46, 0x93afcb, 0.7), ridgeNear = ridge(400, 5, 26, 0x7896a6, 2.4);
+
+/* ================= קרקע (אריחים, כדי לצייר רק מה שנראה) ================= */
+function makeGroundTextures() {
+  const S = 512;
+  const [col, g] = newCanvas(S, S);
+  const [hc, hg] = newCanvas(S, S);
+  g.fillStyle = '#3f5c1f'; g.fillRect(0, 0, S, S);
+  hg.fillStyle = '#404040'; hg.fillRect(0, 0, S, S);
+  g.lineCap = hg.lineCap = 'round';
+  const palette = ['#2c4715', '#3d5f1c', '#557a26', '#6d9030', '#86a23c', '#a39a55', '#5b4a2c', '#4a7022'];
+  for (let i = 0; i < 8000; i++) {
+    const x = rand() * S, y = rand() * S;
+    const a = rand() * Math.PI * 2, len = 5 + rand() * 15;
+    const dx = Math.cos(a) * len, dy = Math.sin(a) * len;
+    const color = palette[Math.floor(rand() * palette.length)];
+    const w = 1 + rand() * 2.2, v = Math.floor(80 + i / 8000 * 160);
+    for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) {
+      if (x + ox < -22 || x + ox > S + 22 || y + oy < -22 || y + oy > S + 22) continue;
+      for (const [ctx, style] of [[g, color], [hg, `rgb(${v},${v},${v})`]]) {
+        ctx.strokeStyle = style; ctx.lineWidth = w;
+        ctx.beginPath(); ctx.moveTo(x + ox, y + oy); ctx.lineTo(x + ox + dx, y + oy + dy); ctx.stroke();
+      }
+    }
+  }
+  const data = hg.getImageData(0, 0, S, S).data;
+  const h = new Float32Array(S * S);
+  for (let i = 0; i < h.length; i++) h[i] = data[i * 4] / 255;
+  return { map: texture(col, true, true), normal: texture(normalFromHeight(h, S, S, 2.2, false), false, true) };
+}
+function normalFromHeight(h, W, H, strength, spherical) {
+  const [c, g] = newCanvas(W, H);
+  const img = g.createImageData(W, H);
+  for (let y = 0; y < H; y++) {
+    const sx = spherical ? 1 / Math.max(Math.sin((y + 0.5) / H * Math.PI), 0.25) : 1;
+    for (let x = 0; x < W; x++) {
+      const dx = (h[y * W + (x + 1) % W] - h[y * W + (x + W - 1) % W]) * strength * sx;
+      const up = spherical ? Math.max(y - 1, 0) : (y + H - 1) % H;
+      const dn = spherical ? Math.min(y + 1, H - 1) : (y + 1) % H;
+      const dy = (h[up * W + x] - h[dn * W + x]) * strength;
+      const l = Math.hypot(dx, dy, 1), i = (y * W + x) * 4;
+      img.data[i] = (-dx / l * 0.5 + 0.5) * 255;
+      img.data[i + 1] = (-dy / l * 0.5 + 0.5) * 255;
+      img.data[i + 2] = (1 / l * 0.5 + 0.5) * 255;
+      img.data[i + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  return c;
+}
+const groundTex = makeGroundTextures();
+const groundMat = new THREE.MeshLambertMaterial({ map: groundTex.map, normalMap: groundTex.normal });
+groundMat.onBeforeCompile = shader => {
+  Object.assign(shader.uniforms, uniforms);
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', `#include <common>
+      ${SHADE_GLSL}
+      varying vec3 vW;
+      varying float vPm;`)
+    .replace('#include <begin_vertex>', `#include <begin_vertex>
+      vW = position;
+      vPm = patchMix(position.xz);`);
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', `#include <common>
+      ${SHADE_GLSL}
+      varying vec3 vW;
+      varying float vPm;`)
+    .replace('#include <map_fragment>', `#include <map_fragment>
+      diffuseColor.rgb *= 0.55 + texture2D(map, vMapUv*0.137).g * 3.4;
+      diffuseColor.rgb *= mix(vec3(0.78,0.95,0.72), vec3(1.25,1.12,0.82), vPm);
+      diffuseColor.rgb *= mix(0.42, 1.0, texture2D(uShade, vW.xz/${WORLD.toFixed(1)} + 0.5).r) * ballShade(vW);`);
+};
+function staticMesh(mesh) {
+  mesh.updateMatrix();
+  mesh.matrixAutoUpdate = false;
+  scene.add(mesh);
+  return mesh;
+}
+{
+  const CH = 6, SIZE = 120, SEG = 30;
+  for (let cx = 0; cx < CH; cx++) for (let cz = 0; cz < CH; cz++) {
+    const geo = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG);
+    geo.rotateX(-Math.PI / 2);
+    geo.translate((cx - CH / 2 + 0.5) * SIZE, 0, (cz - CH / 2 + 0.5) * SIZE);
+    const p = geo.attributes.position, n = geo.attributes.normal, uv = geo.attributes.uv;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), z = p.getZ(i);
+      p.setY(i, heightAt(x, z));
+      const gx = (heightAt(x + 0.5, z) - heightAt(x - 0.5, z)), gz = (heightAt(x, z + 0.5) - heightAt(x, z - 0.5));
+      const l = Math.hypot(gx, 1, gz);
+      n.setXYZ(i, -gx / l, 1 / l, -gz / l);
+      uv.setXY(i, x / 5.5, -z / 5.5);
+    }
+    geo.computeBoundingSphere();
+    const m = staticMesh(new THREE.Mesh(geo, groundMat));
+    m.renderOrder = 1;     // אחרי הדשא, כך שפיקסלים מוסתרים לא מחושבים
+  }
+}
+
+/* ================= דשא: instancing באריחים עם frustum culling ================= */
+function bladeGeometry(blades, segments, width, spread) {
+  const pos = [], idx = [], nrm = [];
+  for (let b = 0; b < blades; b++) {
+    const a = b * 2.4 + 0.3, ca = Math.cos(a), sa = Math.sin(a);
+    const ox = Math.cos(a * 1.7) * spread * (b ? 1 : 0), oz = Math.sin(a * 1.7) * spread * (b ? 1 : 0);
+    const h = 0.72 + (b % 3) * 0.17, lean = 0.2 + (b % 2) * 0.14;
+    const base = pos.length / 3;
+    for (let s = 0; s <= segments; s++) {
+      const t = s / segments, w = width * (1 - t * t), bend = lean * t * t;
+      for (const side of (s === segments ? [0] : [-1, 1])) {
+        pos.push(ox + ca * side * w - sa * bend, t * h, oz + sa * side * w + ca * bend);
+        nrm.push(-sa * 0.45 + ca * side * 0.3, 0.85, ca * 0.45 + sa * side * 0.3);
+      }
+    }
+    for (let s = 0; s < segments - 1; s++) {
+      const k = base + s * 2;
+      idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+    }
+    const k = base + (segments - 1) * 2;
+    idx.push(k, k + 1, k + 2);
+  }
+  const geo = new THREE.InstancedBufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  geo.setIndex(idx);
+  return geo;
+}
+
+function makeGrass({ tile, rings, tufts, blades, segments, width, inner, outer }) {
+  const geo = bladeGeometry(blades, segments, width, 0.22);
+  const side = Math.ceil(Math.sqrt(tufts)), cell = tile / side;
+  const cells = Array.from({ length: side * side }, (_, i) => i);
+  for (let i = cells.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [cells[i], cells[j]] = [cells[j], cells[i]];
+  }
+  const data = new Float32Array(tufts * 4);
+  for (let i = 0; i < tufts; i++) {
+    const c = cells[i];
+    data[i * 4]     = ((c % side) + rand()) * cell;
+    data[i * 4 + 1] = (Math.floor(c / side) + rand()) * cell;
+    data[i * 4 + 2] = rand() * Math.PI * 2;
+    data[i * 4 + 3] = rand();
+  }
+  geo.setAttribute('aData', new THREE.InstancedBufferAttribute(data, 4));
+  geo.instanceCount = tufts;
+  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(tile / 2, 0, tile / 2), tile * 0.72 + 3);
+
+  const mat = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide });
+  mat.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+        attribute vec4 aData;
+        uniform float uTime;
+        uniform vec2 uCenter;
+        uniform vec3 uTrail[6];
+        varying vec3 vCol;
+        varying float vGlow;
+        ${SHADE_GLSL}
+        ${HEIGHT_GLSL}`)
+      .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+        vec3 origin = modelMatrix[3].xyz;
+        float th = fract(sin(dot(origin.xz, vec2(12.9898, 78.233)))*43758.5453);
+        float ang = aData.z + th*6.2831;
+        float sn = sin(ang), cs = cos(ang);
+        objectNormal.xz = mat2(cs, sn, -sn, cs) * objectNormal.xz;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        {
+          // כל אריח מקבל שיקוף וסיבוב משלו כדי שהחזרתיות לא תיראה
+          vec2 local = th > 0.5 ? aData.yx : aData.xy;
+          vec2 root = origin.xz + local;
+          float dc = distance(root, uCenter);
+          float edge = (1.0 - smoothstep(${(outer * 0.72).toFixed(1)}, ${outer.toFixed(1)}, dc))
+                     * ${inner ? `smoothstep(${(inner * 0.65).toFixed(1)}, ${inner.toFixed(1)}, dc)` : '1.0'};
+          vec3 p = position;
+          float t = clamp(p.y, 0.0, 1.0);
+          p.xz = mat2(cs, sn, -sn, cs) * p.xz;
+          float pm = patchMix(root);
+          p.y *= (0.4 + aData.w*0.46) * (0.65 + 0.6*pm) * edge;
+          p.xz *= (0.8 + aData.w*0.5) * edge;
+
+          float bend = t*t;
+          float gust = sin(uTime*1.3 + root.x*0.14 + root.y*0.09) * 0.6
+                     + sin(uTime*2.1 - root.x*0.05 + root.y*0.23) * 0.4;
+          float flutter = sin(uTime*4.2 + ang*3.0 + root.x*0.9);
+          p.x += bend * (0.17*gust + 0.035*flutter + 0.07) * edge;
+          p.z += bend * (0.11*gust + 0.03*flutter) * edge;
+
+          float gy = heightAt(root);
+          ${inner ? 'float crush = 0.0;' : `
+          vec2 away = root - uBall.xz;
+          float d = length(away);
+          float near = (1.0 - smoothstep(0.35, 1.6, d))
+                     * (1.0 - smoothstep(0.15, 1.2, uBall.y - ${R.toFixed(1)} - gy));
+          p.xz += (away / max(d, 0.001)) * near * t * 0.7;
+          float crush = near*0.8;
+          for(int i=0;i<6;i++){
+            float td = distance(root, uTrail[i].xy);
+            crush = max(crush, (1.0 - smoothstep(0.3, 1.2, td)) * uTrail[i].z * 0.65);
+          }`}
+          p.y *= 1.0 - crush;
+
+          vec3 world = vec3(root.x + p.x, gy + p.y - 0.05, root.y + p.z);
+          transformed = world - origin;
+
+          // הצבע, הצל והאור החודר מחושבים לקודקוד במקום לפיקסל
+          vec3 rootCol = mix(vec3(0.012,0.040,0.004), vec3(0.040,0.075,0.010), pm);
+          vec3 tipCol  = aData.w > 0.93 ? vec3(0.45,0.36,0.13)
+                                        : mix(vec3(0.120,0.330,0.030), vec3(0.420,0.430,0.075), pm);
+          float shade = mix(0.42, 1.0, texture2D(uShade, root/${WORLD.toFixed(1)} + 0.5).r);
+          vCol = mix(rootCol, tipCol, t*(0.4 + 0.6*t)) * (0.82 + aData.w*0.36) * shade * ballShade(world);
+          float back = max(dot(normalize(world - cameraPosition), uSunDir), 0.0);
+          vGlow = back*back*back * t * shade;
+        }`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vCol;\nvarying float vGlow;')
+      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = vCol;')
+      .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);')
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        totalEmissiveRadiance += vCol * vec3(1.3,1.15,0.5) * vGlow;`);
+  };
+  mat.customProgramCacheKey = () => `grass-${inner}-${outer}`;
+
+  const meshes = [];
+  for (let i = -rings; i <= rings; i++) for (let j = -rings; j <= rings; j++) {
+    const m = new THREE.Mesh(geo, mat);
+    m.matrixAutoUpdate = false;
+    m.userData = { i, j };
+    meshes.push(m);
+    scene.add(m);
+  }
+  let lastX = NaN, lastZ = NaN;
+  function update(cx, cz) {
+    const tx = Math.floor(cx / tile), tz = Math.floor(cz / tile);
+    const moved = tx !== lastX || tz !== lastZ;
+    lastX = tx; lastZ = tz;
+    for (let n = 0; n < meshes.length; n++) {
+      const m = meshes[n];
+      const x = (tx + m.userData.i) * tile, z = (tz + m.userData.j) * tile;
+      if (moved) {
+        m.position.set(x, heightAt(x + tile / 2, z + tile / 2), z);
+        m.updateMatrix();
+        m.matrixWorldNeedsUpdate = true;
+      }
+      // אריח שכולו מחוץ לטבעת לא נשלח בכלל ל-GPU
+      const dx = Math.max(x - cx, 0, cx - x - tile), dz = Math.max(z - cz, 0, cz - z - tile);
+      const fx = Math.max(Math.abs(cx - x), Math.abs(cx - x - tile));
+      const fz = Math.max(Math.abs(cz - z), Math.abs(cz - z - tile));
+      m.visible = dx * dx + dz * dz < outer * outer && fx * fx + fz * fz > inner * inner * 0.42;
+    }
+  }
+  return { update, setDensity: f => { geo.instanceCount = Math.floor(tufts * f); } };
+}
+const nearGrass = makeGrass({ tile: 8,  rings: 2, tufts: 720, blades: 5, segments: 2, width: 0.05,  inner: 0,  outer: 16 });
+const farGrass  = makeGrass({ tile: 22, rings: 2, tufts: 520, blades: 3, segments: 1, width: 0.105, inner: 15, outer: 44 });
+
+/* ================= עצים, סלעים ופרחים (instanced לפי אזורים) ================= */
+const dummy = new THREE.Object3D();
+const tint = new THREE.Color();
+const CELL = WORLD / 4;
+
+function byCell(list, build) {
+  const groups = new Map();
+  for (const o of list) {
+    const key = Math.floor((o.x + WORLD / 2) / CELL) + ',' + Math.floor((o.z + WORLD / 2) / CELL);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(o);
+  }
+  groups.forEach(build);
+}
+function instanced(geo, mat, count, place) {
+  const m = new THREE.InstancedMesh(geo, mat, count);
+  for (let i = 0; i < count; i++) {
+    dummy.position.set(0, 0, 0); dummy.rotation.set(0, 0, 0); dummy.scale.setScalar(1);
+    const color = place(dummy, i);
+    dummy.updateMatrix();
+    m.setMatrixAt(i, dummy.matrix);
+    if (color) m.setColorAt(i, color);
+  }
+  m.computeBoundingSphere();
+  return staticMesh(m);
+}
+function roughen(geo, amount) {
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const k = 1 + amount * (Math.sin(x * 4.1 + y * 2.3) + Math.sin(y * 5.3 - z * 3.7) + Math.sin(z * 4.7 + x * 3.1)) / 3;
+    p.setXYZ(i, x * k, y * k, z * k);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+const [leafCanvas, lg] = newCanvas(256, 256);
+for (let i = 0; i < 170; i++) {
+  const a = rand() * Math.PI * 2, r = Math.sqrt(rand()) * 108;
+  lg.save();
+  lg.translate(128 + Math.cos(a) * r, 128 + Math.sin(a) * r);
+  lg.rotate(rand() * Math.PI * 2);
+  lg.fillStyle = `hsl(${82 + rand() * 30}, ${45 + rand() * 25}%, ${22 + rand() * 24}%)`;
+  lg.beginPath(); lg.ellipse(0, 0, 20, 10, 0, 0, Math.PI * 2); lg.fill();
+  lg.restore();
+}
+const trunkGeo = new THREE.CylinderGeometry(0.24, 0.55, 4.6, 7, 1);
+trunkGeo.translate(0, 2.1, 0);
+const trunkMat = new THREE.MeshLambertMaterial({ color: 0x5d432c });
+const leafGeo = new THREE.PlaneGeometry(2.25, 2.25);
+const leafMat = new THREE.MeshLambertMaterial({
+  map: texture(leafCanvas, true), alphaTest: 0.42, side: THREE.DoubleSide, emissive: 0x0c1804
+});
+const LEAVES = 46;
+byCell(trees, group => {
+  instanced(trunkGeo, trunkMat, group.length, (d, i) => {
+    const t = group[i];
+    d.position.set(t.x, heightAt(t.x, t.z), t.z); d.scale.setScalar(t.s);
+  });
+  instanced(leafGeo, leafMat, group.length * LEAVES, (d, i) => {
+    const t = group[Math.floor(i / LEAVES)];
+    const u = rand() * 2 - 1, a = rand() * Math.PI * 2, r = Math.cbrt(rand());
+    const q = Math.sqrt(1 - u * u) * r;
+    const ox = Math.cos(a) * q * 2.6, oy = u * r * 2.1, oz = Math.sin(a) * q * 2.6;
+    const cy = heightAt(t.x, t.z) + 5.2 * t.s;
+    d.position.set(t.x + ox * t.s, cy + oy * t.s, t.z + oz * t.s);
+    d.lookAt(t.x + ox * 3, cy + oy * 3 + 3, t.z + oz * 3);
+    d.rotateZ(rand() * Math.PI * 2);
+    d.scale.setScalar(t.s * (0.8 + rand() * 0.45));
+    return tint.setScalar(0.75 + (oy + 2.1) / 4.2 * 0.6);
+  });
+});
+const rockGeo = roughen(new THREE.IcosahedronGeometry(1.1, 1), 0.22);
+const rockMat = new THREE.MeshLambertMaterial({ color: 0x8d8b82 });
+byCell(rocks, group => instanced(rockGeo, rockMat, group.length, (d, i) => {
+  const r = group[i];
+  d.position.set(r.x, heightAt(r.x, r.z) + 0.25 * r.s, r.z);
+  d.rotation.set(rand() * 0.4, rand() * 6.3, rand() * 0.4);
+  d.scale.set(r.s * 1.1, r.s * 0.75, r.s);
+  return tint.setScalar(0.75 + rand() * 0.4);
+}));
+const flowerGeo = new THREE.OctahedronGeometry(0.13);
+flowerGeo.scale(1, 0.55, 1); flowerGeo.translate(0, 0.52, 0);
+const flowerMat = new THREE.MeshLambertMaterial();
+const petal = ['#f4f1e6', '#ffd23a', '#e86ba6', '#8f7be8'].map(c => new THREE.Color(c));
+flowers.forEach((f, i) => { f.c = i % 4; });
+byCell(flowers, group => instanced(flowerGeo, flowerMat, group.length, (d, i) => {
+  const f = group[i];
+  d.position.set(f.x, heightAt(f.x, f.z), f.z); d.scale.setScalar(f.s);
+  return petal[f.c];
+}));
+
+/* ---------- רשת התנגשויות: בודקים רק מכשולים קרובים ---------- */
+const GRID = 8, GN = Math.ceil(WORLD / GRID) + 1;
+const gridIndex = v => Math.max(0, Math.min(GN - 1, Math.floor((v + WORLD / 2) / GRID)));
+const grid = Array.from({ length: GN * GN }, () => []);
+function addObstacle(o) {
+  const reach = o.r + R;
+  for (let i = gridIndex(o.x - reach); i <= gridIndex(o.x + reach); i++)
+    for (let j = gridIndex(o.z - reach); j <= gridIndex(o.z + reach); j++) grid[i * GN + j].push(o);
+}
+for (const t of trees) addObstacle({ x: t.x, z: t.z, r: 0.55 * t.s, top: heightAt(t.x, t.z) + 4.5 * t.s });
+for (const r of rocks) addObstacle({ x: r.x, z: r.z, r: 1.0 * r.s, top: heightAt(r.x, r.z) + 1.1 * r.s });
+
+/* ================= הכדור: כדורגל תפור ================= */
+function makeBallTextures() {
+  const W = 1024, H = 512, P = (1 + Math.sqrt(5)) / 2;
+  const centers = [];
+  const addC = (x, y, z, pent) => {
+    const l = Math.hypot(x, y, z), h = pent ? 2.3275 : 2.2672;
+    centers.push([x / l / h, y / l / h, z / l / h, pent]);
+  };
+  for (const a of [-1, 1]) for (const b of [-1, 1]) {
+    addC(0, a, b * P, true); addC(a, b * P, 0, true); addC(b * P, 0, a, true);
+    addC(a / P, 0, b * P, false); addC(b * P, a / P, 0, false); addC(0, b * P, a / P, false);
+    for (const c of [-1, 1]) addC(a, b, c, false);
+  }
+  const [colC, g] = newCanvas(W, H);
+  const [rgC, rg] = newCanvas(W, H);
+  const col = g.createImageData(W, H), rough = rg.createImageData(W, H);
+  const height = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) {
+    const th = (y + 0.5) / H * Math.PI, st = Math.sin(th), ct = Math.cos(th);
+    for (let x = 0; x < W; x++) {
+      const ph = (x + 0.5) / W * Math.PI * 2;
+      const dx = -Math.cos(ph) * st, dy = ct, dz = Math.sin(ph) * st;
+      let best = -9, second = -9, k = 0, k2 = 0;
+      for (let i = 0; i < 32; i++) {
+        const c = centers[i], v = dx * c[0] + dy * c[1] + dz * c[2];
+        if (v > best) { second = best; k2 = k; best = v; k = i; }
+        else if (v > second) { second = v; k2 = i; }
+      }
+      const edge = (best - second) * 5;
+      const groove = Math.min(edge / 0.07, 1);
+      let stitch = false;
+      if (edge > 0.09 && edge < 0.14) {
+        const n1 = centers[k], n2 = centers[k2];
+        const sx = n1[1] * n2[2] - n1[2] * n2[1], sy = n1[2] * n2[0] - n1[0] * n2[2], sz = n1[0] * n2[1] - n1[1] * n2[0];
+        stitch = Math.sin((dx * sx + dy * sy + dz * sz) / (Math.hypot(sx, sy, sz) || 1) * 170) > 0.1;
+      }
+      const grain = rand();
+      const pent = centers[k][3];
+      let r = 236, gg = 234, b = 226;
+      if (pent) { r = 22; gg = 30; b = 52; }
+      else if (edge > 0.24 && edge < 0.31) { r = 214; gg = 62; b = 48; }
+      if (stitch) { r = 150; gg = 145; b = 132; }
+      const shade = (0.3 + 0.7 * Math.sqrt(groove)) * (0.95 + grain * 0.07);
+      const i = (y * W + x) * 4;
+      col.data[i] = r * shade; col.data[i + 1] = gg * shade; col.data[i + 2] = b * shade; col.data[i + 3] = 255;
+      const ro = groove < 1 ? 220 : 80 + grain * 40;
+      rough.data[i] = rough.data[i + 1] = rough.data[i + 2] = ro; rough.data[i + 3] = 255;
+      height[y * W + x] = Math.sqrt(groove) + Math.min(edge / 0.35, 1) * 0.5
+                        - (stitch ? 0.25 : 0) + grain * 0.07;
+    }
+  }
+  g.putImageData(col, 0, 0);
+  rg.putImageData(rough, 0, 0);
+  return { map: texture(colC, true), rough: texture(rgC, false), normal: texture(normalFromHeight(height, W, H, 2.0, true), false) };
+}
+const ballTex = makeBallTextures();
+const ball = new THREE.Mesh(
+  new THREE.SphereGeometry(R, 48, 32),
+  new THREE.MeshStandardMaterial({
+    map: ballTex.map, normalMap: ballTex.normal, roughnessMap: ballTex.rough,
+    roughness: 0.85, metalness: 0, envMapIntensity: 0.85, fog: false
+  })
+);
+ball.matrixAutoUpdate = false;
+ball.frustumCulled = false;
+scene.add(ball);
+
+/* ---------- חלקיקי עפר (מאגר קבוע, בלי הקצאות) ---------- */
+const DUST = 60;
+const dustPos = new Float32Array(DUST * 3).fill(-999);
+const dustVel = new Float32Array(DUST * 3);
+const dustLife = new Float32Array(DUST);
+const dustGeo = new THREE.BufferGeometry();
+dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+const dust = new THREE.Points(dustGeo, new THREE.PointsMaterial({ color: 0x8a9a45, size: 0.13 }));
+dust.frustumCulled = false;
+dust.visible = false;
+scene.add(dust);
+let dustNext = 0, dustActive = 0;
+function burst(count, strength) {
+  for (let n = 0; n < count; n++) {
+    const i = dustNext = (dustNext + 1) % DUST, j = i * 3;
+    const a = Math.random() * Math.PI * 2, sp = 1.5 + Math.random() * strength;
+    dustPos[j] = player.pos.x + Math.cos(a) * 0.7;
+    dustPos[j + 1] = player.pos.y - R + 0.15;
+    dustPos[j + 2] = player.pos.z + Math.sin(a) * 0.7;
+    dustVel[j] = Math.cos(a) * sp;
+    dustVel[j + 1] = 1.5 + Math.random() * strength;
+    dustVel[j + 2] = Math.sin(a) * sp;
+    dustLife[i] = 0.4 + Math.random() * 0.4;
+  }
+  dustActive = 0.9;
+  dust.visible = true;
+}
+function updateDust(dt) {
+  if (dustActive <= 0) return;
+  dustActive -= dt;
+  for (let i = 0; i < DUST; i++) {
+    if (dustLife[i] <= 0) continue;
+    const j = i * 3;
+    dustLife[i] -= dt; dustVel[j + 1] -= 14 * dt;
+    dustPos[j] += dustVel[j] * dt; dustPos[j + 1] += dustVel[j + 1] * dt; dustPos[j + 2] += dustVel[j + 2] * dt;
+    if (dustLife[i] <= 0) dustPos[j + 1] = -999;
+  }
+  dustGeo.attributes.position.needsUpdate = true;
+  if (dustActive <= 0) dust.visible = false;
+}
+
+/* ================= מצב השחקן ================= */
+const player = {
+  pos: new THREE.Vector3(0, heightAt(0, 0) + R, 0),
+  vel: new THREE.Vector3(),
+  grounded: true,
+  coyote: 0,
+  jumpBuffer: 0
+};
+const deform = {
+  squash: 0, squashVel: 0,
+  axis: new THREE.Vector3(0, 1, 0),
+  stretch: 0,
+  stretchAxis: new THREE.Vector3(0, 1, 0),
+  accX: 0, accZ: 0
+};
+const spinVel = new THREE.Vector3();
+
+/* ================= קלט: pointer events פסיביים, תגובה מיידית ================= */
+const input = { x: 0, y: 0 };
+const keys = { left: false, right: false, up: false, down: false, camL: false, camR: false };
+const cam = { yaw: 0, pitch: 0.36 };
+
+const joyZone = document.getElementById('joyZone');
+const jumpZone = document.getElementById('jumpZone');
+const base = document.getElementById('joyBase');
+const knob = document.getElementById('joyKnob');
+const jumpBtn = document.getElementById('jump');
+const hint = document.getElementById('hint');
+const PASSIVE = { passive: true };
+let joyId = null, jumpId = null, lookId = null, lookX = 0, lookY = 0;
+let joyCX = 0, joyCY = 0, hintVisible = true;
+
+const hideHint = () => { if (hintVisible) { hintVisible = false; hint.style.opacity = 0; } };
+setTimeout(hideHint, 7000);
+
+// מרכז הג'ויסטיק נשמר מראש: אין חישובי פריסה בזמן תנועה
+function measure() {
+  const r = base.getBoundingClientRect();
+  joyCX = r.left + r.width / 2;
+  joyCY = r.top + r.height / 2;
+}
+function moveJoy(e) {
+  let dx = e.clientX - joyCX, dy = e.clientY - joyCY;
+  const max = 50, len = Math.sqrt(dx * dx + dy * dy);
+  if (len > max) { dx *= max / len; dy *= max / len; }
+  const d = Math.min(len, max);
+  const power = Math.max(0, Math.min((d / max - 0.08) / 0.8, 1));
+  input.x = d ? dx / d * power : 0;
+  input.y = d ? -dy / d * power : 0;
+  knob.style.transform = `translate3d(${dx}px,${dy}px,0)`;
+}
+function endJoy() {
+  joyId = null; input.x = input.y = 0;
+  knob.style.transform = '';
+}
+function capture(el, id) { try { el.setPointerCapture(id); } catch (_) {} }
+const ENDS = ['pointerup', 'pointercancel', 'lostpointercapture'];
+
+joyZone.addEventListener('pointerdown', e => {
+  if (joyId !== null) return;
+  joyId = e.pointerId; measure(); moveJoy(e); capture(joyZone, joyId); hideHint();
+}, PASSIVE);
+joyZone.addEventListener('pointermove', e => { if (e.pointerId === joyId) moveJoy(e); }, PASSIVE);
+ENDS.forEach(t => joyZone.addEventListener(t, e => { if (e.pointerId === joyId) endJoy(); }, PASSIVE));
+
+jumpZone.addEventListener('pointerdown', e => {
+  player.jumpBuffer = 0.16;          // נקלט כבר בנגיעה, לא בהרמת האצבע
+  jumpId = e.pointerId; capture(jumpZone, jumpId);
+  jumpBtn.classList.add('pressed');
+}, PASSIVE);
+ENDS.forEach(t => jumpZone.addEventListener(t, e => {
+  if (e.pointerId === jumpId) { jumpId = null; jumpBtn.classList.remove('pressed'); }
+}, PASSIVE));
+
+canvas.addEventListener('pointerdown', e => {
+  if (lookId !== null) return;
+  lookId = e.pointerId; lookX = e.clientX; lookY = e.clientY;
+  capture(canvas, lookId); hideHint();
+}, PASSIVE);
+canvas.addEventListener('pointermove', e => {
+  if (e.pointerId !== lookId) return;
+  cam.yaw -= (e.clientX - lookX) * 0.007;
+  cam.pitch = Math.max(0.08, Math.min(1.2, cam.pitch + (e.clientY - lookY) * 0.005));
+  lookX = e.clientX; lookY = e.clientY;
+}, PASSIVE);
+ENDS.forEach(t => canvas.addEventListener(t, e => { if (e.pointerId === lookId) lookId = null; }, PASSIVE));
+
+document.getElementById('swap').addEventListener('pointerdown', () => {
+  endJoy();
+  const on = document.body.classList.toggle('swapped');
+  try { localStorage.setItem('ballSwap', on ? '1' : ''); } catch (_) {}
+}, PASSIVE);
+try { if (localStorage.getItem('ballSwap')) document.body.classList.add('swapped'); } catch (_) {}
+
+const KEYMAP = { KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right', KeyW: 'up', ArrowUp: 'up',
+                 KeyS: 'down', ArrowDown: 'down', KeyQ: 'camL', KeyE: 'camR' };
+addEventListener('keydown', e => {
+  if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) player.jumpBuffer = 0.16; }
+  if (KEYMAP[e.code]) { e.preventDefault(); keys[KEYMAP[e.code]] = true; }
+});
+addEventListener('keyup', e => { if (KEYMAP[e.code]) keys[KEYMAP[e.code]] = false; });
+addEventListener('blur', () => { for (const k in keys) keys[k] = false; endJoy(); });
+['gesturestart', 'contextmenu', 'dblclick'].forEach(t => document.addEventListener(t, e => e.preventDefault()));
+
+/* ================= פיזיקה (צעד קבוע, דטרמיניסטית) ================= */
+const axis = new THREE.Vector3();
+const spin = new THREE.Quaternion();
+const ballQuat = new THREE.Quaternion();
+let trailTimer = 0, trailNext = 0;
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+
+function hit(speed, nx, ny, nz) {
+  if (speed < 2.5) return;
+  deform.axis.set(nx, ny, nz).normalize();
+  deform.squashVel = Math.max(deform.squashVel, Math.min(speed * 0.027, 0.44) * 38);
+}
+
+function step(dt) {
+  let ix = input.x + (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+  let iy = input.y + (keys.up ? 1 : 0) - (keys.down ? 1 : 0);
+  if (keys.camL) cam.yaw += 1.8 * dt;
+  if (keys.camR) cam.yaw -= 1.8 * dt;
+  const len = Math.sqrt(ix * ix + iy * iy);
+  if (len > 1) { ix /= len; iy /= len; }
+
+  const sinY = Math.sin(cam.yaw), cosY = Math.cos(cam.yaw);
+  const tx = (ix * cosY - iy * sinY) * CFG.speed;
+  const tz = (-ix * sinY - iy * cosY) * CFG.speed;
+  const v = player.vel, p = player.pos;
+  const oldX = v.x, oldZ = v.z;
+
+  const gx = (heightAt(p.x + 0.3, p.z) - heightAt(p.x - 0.3, p.z)) / 0.6;
+  const gz = (heightAt(p.x, p.z + 0.3) - heightAt(p.x, p.z - 0.3)) / 0.6;
+
+  // תאוצה חדה יותר לתגובה מיידית
+  const rate = len > 0.01 ? (player.grounded ? 6.5 : 2.2) : (player.grounded ? 2.6 : 0.15);
+  const k = 1 - Math.exp(-rate * dt);
+  v.x += (tx - v.x) * k;
+  v.z += (tz - v.z) * k;
+  if (player.grounded) {
+    v.x -= gx * CFG.gravity * 0.55 * dt;
+    v.z -= gz * CFG.gravity * 0.55 * dt;
+    if (len < 0.01 && v.x * v.x + v.z * v.z < 1 && gx * gx + gz * gz < 0.04) {
+      const stop = Math.exp(-7 * dt); v.x *= stop; v.z *= stop;
+    }
+  }
+  const smooth = 1 - Math.exp(-11 * dt);
+  deform.accX += ((v.x - oldX) / dt - deform.accX) * smooth;
+  deform.accZ += ((v.z - oldZ) / dt - deform.accZ) * smooth;
+
+  player.coyote = player.grounded ? 0.12 : player.coyote - dt;
+  player.jumpBuffer -= dt;
+  if (player.jumpBuffer > 0 && player.coyote > 0) {
+    v.y = CFG.jump;
+    player.grounded = false;
+    player.coyote = player.jumpBuffer = 0;
+    deform.squash = 0; deform.squashVel = 0;
+    deform.stretch = 0.12; deform.stretchAxis.set(0, 1, 0);   // משוב חזותי כבר בפריים הראשון
+    burst(8, 2);
+  }
+  v.y -= CFG.gravity * dt;
+  p.addScaledVector(v, dt);
+
+  const near = grid[gridIndex(p.x) * GN + gridIndex(p.z)];
+  for (let n = 0; n < near.length; n++) {
+    const o = near[n];
+    const dx = p.x - o.x, dz = p.z - o.z, min = o.r + R * 0.85;
+    const d2 = dx * dx + dz * dz;
+    if (d2 >= min * min || p.y - R > o.top) continue;
+    const d = Math.sqrt(d2) || 0.001, nx = dx / d, nz = dz / d;
+    p.x = o.x + nx * min; p.z = o.z + nz * min;
+    const into = v.x * nx + v.z * nz;
+    if (into < 0) {
+      v.x -= 1.55 * into * nx; v.z -= 1.55 * into * nz;
+      hit(-into, nx, 0, nz);
+    }
+  }
+  const dist2 = p.x * p.x + p.z * p.z;
+  if (dist2 > CFG.worldLimit * CFG.worldLimit) {
+    const s = CFG.worldLimit / Math.sqrt(dist2);
+    p.x *= s; p.z *= s; v.x *= 0.5; v.z *= 0.5;
+  }
+
+  const floor = heightAt(p.x, p.z) + R;
+  const snap = player.grounded && v.y <= 0 && p.y - floor < 0.35;
+  if (p.y <= floor || snap) {
+    p.y = floor;
+    const impact = player.grounded ? 0 : (v.x * gx + v.z * gz) - v.y;
+    if (!player.grounded && impact > 2.5) {
+      hit(impact, -gx, 1, -gz);
+      if (impact > 6) burst(Math.min(24, Math.floor(impact * 1.4)), impact * 0.22);
+    }
+    if (impact > 5.5) { v.y = impact * CFG.bounce; player.coyote = 0.12; }
+    else { v.y = 0; player.grounded = true; }
+  } else {
+    player.grounded = false;
+  }
+
+  /* ---------- מתיחה ודחיסה ---------- */
+  const W = 26, Z = 0.27;
+  deform.squashVel += (-W * W * deform.squash - 2 * Z * W * deform.squashVel) * dt;
+  deform.squash = clamp(deform.squash + deform.squashVel * dt, -0.2, 0.45);
+  if (Math.abs(deform.squash) < 0.002 && Math.abs(deform.squashVel) < 0.04) deform.squash = deform.squashVel = 0;
+
+  let target = 0, follow = 16;
+  if (!player.grounded) {
+    target = clamp((Math.abs(v.y) - 1.5) * 0.023, 0, 0.27);
+    if (target > 0) deform.stretchAxis.copy(v).normalize();
+    if (deform.squash > 0.05) target = 0;
+  } else {
+    const a = Math.sqrt(deform.accX * deform.accX + deform.accZ * deform.accZ);
+    if (a > 6) {
+      const along = deform.accX * v.x + deform.accZ * v.z;
+      target = Math.min((a - 6) * 0.0022, 0.11) * (along >= 0 ? 1 : -0.75);
+      deform.stretchAxis.set(deform.accX / a, 0, deform.accZ / a);
+    }
+    follow = 22;
+  }
+  deform.stretch += (target - deform.stretch) * (1 - Math.exp(-follow * dt));
+  if (Math.abs(deform.stretch) < 0.002) deform.stretch = 0;
+
+  /* ---------- גלגול ---------- */
+  if (player.grounded) {
+    const s = 1 - Math.exp(-22 * dt);
+    spinVel.x += (v.z / R - spinVel.x) * s;
+    spinVel.z += (-v.x / R - spinVel.z) * s;
+  } else {
+    const s = Math.exp(-0.25 * dt);
+    spinVel.x *= s; spinVel.z *= s;
+  }
+  const w = Math.sqrt(spinVel.x * spinVel.x + spinVel.z * spinVel.z);
+  if (w > 0.01) {
+    axis.set(spinVel.x / w, 0, spinVel.z / w);
+    spin.setFromAxisAngle(axis, w * dt);
+    ballQuat.premultiply(spin).normalize();
+  }
+
+  const trail = uniforms.uTrail.value;
+  for (let i = 0; i < trail.length; i++) trail[i].z = Math.max(trail[i].z - dt * 0.35, 0);
+  trailTimer += dt;
+  if (trailTimer > 0.09 && player.grounded && v.x * v.x + v.z * v.z > 2) {
+    trailTimer = 0;
+    trail[trailNext = (trailNext + 1) % trail.length].set(p.x, p.z, 1);
+  }
+}
+
+/* ---------- מטריצת הכדור: מיקום × עיוות × סיבוב ---------- */
+const A = new Float32Array(9), B = new Float32Array(9), D = new Float32Array(9);
+const rotM = new THREE.Matrix4();
+function scaleAlong(out, a, sa) {
+  const sp = 1 / Math.sqrt(sa), d = sa - sp, x = a.x, y = a.y, z = a.z;
+  out[0] = d * x * x + sp; out[1] = out[3] = d * x * y; out[2] = out[6] = d * x * z;
+  out[4] = d * y * y + sp; out[5] = out[7] = d * y * z; out[8] = d * z * z + sp;
+}
+const visual = { pos: player.pos.clone() };
+
+function updateBallMesh(lead) {
+  scaleAlong(A, deform.axis, 1 - deform.squash);
+  scaleAlong(B, deform.stretchAxis, 1 + deform.stretch);
+  for (let r = 0; r < 9; r += 3) for (let c = 0; c < 3; c++)
+    D[r + c] = A[r] * B[c] + A[r + 1] * B[3 + c] + A[r + 2] * B[6 + c];
+
+  // חיזוי קדימה לשארית הזמן: תנועה חלקה בלי להוסיף השהיה
+  const p = player.pos, v = player.vel;
+  const x = p.x + v.x * lead, z = p.z + v.z * lead;
+  const ey = R * Math.sqrt(D[3] * D[3] + D[4] * D[4] + D[5] * D[5]);
+  const floor = heightAt(x, z) + ey;
+  const y = player.grounded ? floor : Math.max(p.y + v.y * lead, floor);
+  visual.pos.set(x, y, z);
+
+  ball.matrix.set(D[0], D[1], D[2], x,  D[3], D[4], D[5], y,  D[6], D[7], D[8], z,  0, 0, 0, 1);
+  rotM.makeRotationFromQuaternion(ballQuat);
+  ball.matrix.multiply(rotM);
+  ball.matrixWorldNeedsUpdate = true;
+}
+
+/* ================= מצלמה ================= */
+const focus = player.pos.clone();
+let camDist = 10;
+function updateCamera(dt) {
+  focus.lerp(visual.pos, 1 - Math.exp(-14 * dt));
+  const h = Math.cos(cam.pitch) * camDist;
+  const x = focus.x + Math.sin(cam.yaw) * h, z = focus.z + Math.cos(cam.yaw) * h;
+  const y = Math.max(focus.y + Math.sin(cam.pitch) * camDist + 0.7, heightAt(x, z) + 1.4);
+  camera.position.set(x, y, z);
+  camera.lookAt(focus.x, focus.y + 1.1, focus.z);
+  sky.position.copy(camera.position);
+  ridgeFar.position.set(x, 0, z);
+  ridgeNear.position.set(x, 0, z);
+
+  const cx = focus.x - Math.sin(cam.yaw) * 5, cz = focus.z - Math.cos(cam.yaw) * 5;
+  uniforms.uCenter.value.set(cx, cz);
+  nearGrass.update(cx, cz);
+  farGrass.update(cx, cz);
+}
+
+/* ================= התאמה למסך ================= */
+let viewW = 0, viewH = 0, viewPR = 0;
+function resize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  measure();
+  if (!w || !h || (w === viewW && h === viewH && pixelRatio === viewPR)) return;
+  viewW = w; viewH = h; viewPR = pixelRatio;
+  renderer.setPixelRatio(pixelRatio);
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  const portrait = w < h;
+  camera.fov = portrait ? 68 : 52;
+  camDist = portrait ? 11 : 9.5;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize, PASSIVE);
+addEventListener('orientationchange', () => setTimeout(resize, 250), PASSIVE);
+resize();
+
+/* ================= איכות אוטומטית ================= */
+let quality = 0;
+function lowerQuality() {
+  quality++;
+  if (quality === 1) pixelRatio = Math.min(pixelRatio, 1.25);
+  else if (quality === 2) { nearGrass.setDensity(0.7); farGrass.setDensity(0.65); }
+  else if (quality === 3) pixelRatio = Math.min(pixelRatio, 1);
+  else if (quality === 4) { nearGrass.setDensity(0.45); farGrass.setDensity(0.4); pixelRatio = Math.min(pixelRatio, 0.85); }
+  resize();
+}
+
+/* ================= לולאת המשחק ================= */
+const STEP = 1 / 120;
+let last = performance.now(), acc = 0, frames = 0, elapsed = 0, warm = 0, fpsFrames = 0, fpsTime = 0;
+const loading = document.getElementById('loading');
+const fpsEl = document.getElementById('fps');
+let loadingVisible = true;
+
+function frame(now) {
+  const raw = Math.max((now - last) / 1000, 0);
+  last = now;
+  const dt = Math.min(raw, 0.05);
+  acc += dt;
+  while (acc >= STEP) { step(STEP); acc -= STEP; }
+  updateBallMesh(acc);
+  updateCamera(dt);
+  updateDust(dt);
+  uniforms.uTime.value += dt;
+  uniforms.uBall.value.copy(visual.pos);
+  renderer.render(scene, camera);
+  if (loadingVisible) { loadingVisible = false; loading.style.display = 'none'; }
+
+  if (raw > 0.5) return;               // הכרטיסייה הייתה ברקע
+  fpsFrames++; fpsTime += raw;
+  if (fpsTime >= 0.5) {
+    fpsEl.textContent = Math.round(fpsFrames / fpsTime) + ' FPS';
+    fpsFrames = 0; fpsTime = 0;
+  }
+  warm += dt;
+  if (warm > 2) {
+    frames++; elapsed += raw;
+    if (elapsed > 2) {
+      if (frames / elapsed < 50 && quality < 4) lowerQuality();
+      frames = 0; elapsed = 0;
+    }
+  }
+}
+renderer.compile(scene, camera);       // מונע גמגום כשחומר מופיע לראשונה
+renderer.setAnimationLoop(frame);
+
+window.gameStarted = true;
+window.__game = { player, input, cam, deform, visual, ball, scene, renderer };
+</script>
+</body>
+</html>
